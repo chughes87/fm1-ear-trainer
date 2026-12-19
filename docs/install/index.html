@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ear Trainer installer for the FM-1</title>
+<style>
+  :root { color-scheme: dark; --acc: #ffa500; }
+  body { font: 16px/1.5 system-ui, sans-serif; background: #111; color: #ddd; margin: 0; padding: 20px; max-width: 560px; margin-inline: auto; }
+  h1 { color: var(--acc); font-size: 28px; margin: 8px 0 4px; letter-spacing: .04em; }
+  .sub { color: #888; margin: 0 0 20px; }
+  ol { padding-left: 20px; } li { margin: 6px 0; }
+  .card { background: #1b1b1b; border: 1px solid #333; border-radius: 10px; padding: 16px; margin: 16px 0; }
+  button { font: inherit; font-weight: 600; width: 100%; padding: 14px; border-radius: 8px; border: 0; background: var(--acc); color: #111; margin-top: 10px; }
+  button:disabled { background: #444; color: #888; }
+  progress { width: 100%; height: 12px; accent-color: var(--acc); margin-top: 12px; }
+  #status { min-height: 48px; margin-top: 10px; color: #fff; }
+  #status.bad { color: #ff8f80; } #status.good { color: #9fe39f; }
+  label { display: block; margin-top: 10px; color: #aaa; font-size: 14px; }
+  input[type=file] { margin-top: 6px; max-width: 100%; color: #ccc; }
+  details { margin-top: 12px; color: #888; font-size: 13px; } pre { white-space: pre-wrap; font-size: 11px; max-height: 240px; overflow: auto; }
+  .warn { color: #ffcc80; font-size: 14px; }
+  a { color: var(--acc); }
+</style>
+</head>
+<body>
+<h1>KHOOMEI</h1>
+<p class="sub">Tuvan throat singing for the M-VAVE FM-1 · installer</p>
+<p style="font-size:20px;margin:0 0 8px">Version <b id="ver" style="color:var(--acc)">0.1</b> <span style="color:#888;font-size:14px">(identity FM-1_946650)</span></p>
+
+<div class="card">
+  <ol>
+    <li>Charge the FM-1 and switch it on (stock firmware is fine).</li>
+    <li>Connect it to this phone or computer with a USB-C data cable (on a phone: USB-C to USB-C, or an OTG adapter).</li>
+    <li>Use Chrome (Android, Windows, Mac, Linux) or Edge. Close other apps that use MIDI.</li>
+    <li>Press Install, allow MIDI / SysEx when asked, and keep the cable in until it says done.</li>
+  </ol>
+  <p class="warn">Untested on hardware so far: install at your own risk. Do not unplug while it says Writing.</p>
+</div>
+
+<div class="card">
+  <div id="pkginfo">Loading Ear Trainer…</div>
+  <label>Or install another FM-1 package (.fwsc) from this device:
+    <input id="file" type="file" accept=".fwsc,application/octet-stream"></label>
+  <button id="go" disabled>Install</button>
+  <progress id="bar" max="100" value="0"></progress>
+  <div id="status"></div>
+  <details><summary>Details</summary><pre id="log"></pre></details>
+</div>
+
+<div class="card">
+  <b>If something goes wrong</b>
+  <ul>
+    <li><b>Cut off while writing:</b> plug it back in and press Install again: the FM-1 stays in update mode and the write resumes.</li>
+    <li><b>Ear Trainer won't start:</b> hold <b>OCT-</b> while switching on (USB rescue, no sound), then Install again here.</li>
+    <li><b>Back to the official firmware:</b> <a href="https://thefirmwarehub.com">thefirmwarehub.com</a> → "Back to official V15", or M-VAVE's own updater.</li>
+    <li><b>Only a "WL82 UBOOT1.00" disk shows up:</b> <a href="https://thefirmwarehub.com/tools/rescue/">the hub's rescue tools</a>.</li>
+  </ul>
+</div>
+
+<p class="sub" style="font-size:12px">The update protocol (fm1ota.js, fm1pkg.js) is Felucca's, © Leo Kuroshita / Hügelton Instruments, GPL-3.0. Ear Trainer is built on Dinghy (zvenson). Source: this repository, GPL-3.0.</p>
+
+<script type="module">
+import { Updater } from "./fm1ota.js";
+import { productOf, logicalImage } from "./fm1pkg.js";
+const $ = (id) => document.getElementById(id);
+const log = (s) => { $("log").textContent += s + "\n"; };
+const say = (s, cls = "") => { $("status").textContent = s; $("status").className = cls; };
+let image = null, product = null, name = "", writing = false;
+
+function useBytes(bytes, label) {
+  try {
+    const p = productOf(bytes);
+    if (!p || !/^FM-1_/.test(p)) throw new Error(`not an FM-1 package (identity ${p || "none"})`);
+    image = logicalImage(bytes); product = p; name = label;
+    const m = /^FM-1_95(\d)$/.exec(p), ver = m ? (m[1] === "0" ? "dev" : "0." + m[1]) : "";
+    $("pkginfo").innerHTML = `<b>${label}${ver ? " " + ver : ""}</b><br><span style="color:#888">identity ${p}, ${bytes.length.toLocaleString()} bytes. The FM-1 shows v${ver || "?"} under the name once installed.</span>`;
+    $("go").disabled = writing;
+    say("");
+  } catch (e) {
+    image = null; $("go").disabled = true;
+    say(`${label}: ${e.message}`, "bad");
+  }
+}
+
+(async () => {
+  if (!navigator.requestMIDIAccess) { say("This browser has no Web MIDI. Use Chrome or Edge.", "bad"); }
+  try {
+    const r = await fetch("ear-trainer.fwsc", { cache: "no-store" });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    useBytes(new Uint8Array(await r.arrayBuffer()), "Ear Trainer");
+  } catch (e) { $("pkginfo").textContent = `Could not load Ear Trainer (${e.message}). Pick a .fwsc file below.`; }
+})();
+
+$("file").addEventListener("change", async () => {
+  const f = $("file").files[0];
+  if (f) useBytes(new Uint8Array(await f.arrayBuffer()), f.name);
+});
+
+window.addEventListener("beforeunload", (e) => { if (writing) { e.preventDefault(); e.returnValue = ""; } });
+
+const TEXT = {
+  start: "Starting the update…", verify: "The FM-1 checks the package…", loader: "Waiting for the update loader…",
+  write: "Writing: do not unplug", reboot: "Restarting…", done: "Done: the FM-1 runs the new firmware.",
+};
+const ERR = {
+  notfound: "FM-1 not found. Check the cable (a data cable, OTG on a phone), that it is on, and that no other app uses MIDI.",
+  model: "This package is for another device.",
+  lost: "The connection was lost. Plug it back in and press Install again: it resumes.",
+  stopped: "The FM-1 stopped answering. Plug it back in and press Install again.",
+  noloader: "The update loader did not appear. Replug the cable and press Install again: it stays in update mode until done.",
+  noreturn: "Written, but the FM-1 did not come back. Switch it off and on.",
+  mismatch: "Installed, but the FM-1 reports another identity",
+  badreq: "The FM-1 asked for something outside the package.",
+};
+
+$("go").addEventListener("click", async () => {
+  if (writing || !image) return;
+  writing = true; $("go").disabled = true; $("file").disabled = true; $("bar").value = 0;
+  let midi;
+  try { midi = await navigator.requestMIDIAccess({ sysex: true }); }
+  catch (e) { say("MIDI / SysEx access was not allowed. Allow it in the browser's site settings and try again.", "bad"); writing = false; $("go").disabled = false; $("file").disabled = false; return; }
+  log(`ports: ${[...midi.inputs.values()].map((p) => p.name).join(", ") || "none"}`);
+  const total = 74 + 1167;
+  const step = (k, a) => {
+    log(`${k} ${a ?? ""}`);
+    if (TEXT[k]) say(TEXT[k], k === "done" ? "good" : "");
+    if (k === "verify") $("bar").value = Math.min(100, (a / total) * 100);
+    if (k === "write") $("bar").value = Math.min(100, ((74 + a) / total) * 100);
+    if (k === "done") $("bar").value = 100;
+  };
+  try {
+    const up = new Updater(midi, log);
+    const ota = await up.find((id) => /^ota-/i.test(id.model));
+    if (ota) {
+      log(`found an update loader: ${ota.id.text}`);
+      ota.link.close();
+      const ok = await up.resume(image, step, product);
+      if (!ok) say(ERR.stopped, "bad");
+    } else {
+      await up.install(image, product, step);
+    }
+  } catch (e) {
+    say(((e && ERR[e.code]) || `Error: ${e && e.message}`) + (e && e.detail ? `: ${e.detail}` : "") +
+        (e && e.code === "notfound" ? ` (MIDI ports this phone sees: ${[...midi.inputs.values()].map((p) => p.name).join(", ") || "none"})` : ""), "bad");
+    log(String((e && e.stack) || e));
+  }
+  // done or not: let go of every MIDI port, so the Firmware Hub (or anything else) can reach the FM-1 next
+  for (const p of [...midi.inputs.values(), ...midi.outputs.values()]) { try { p.onmidimessage = null; await p.close(); } catch (_) {} }
+  writing = false; $("go").disabled = !image; $("file").disabled = false;
+});
+</script>
+</body>
+</html>

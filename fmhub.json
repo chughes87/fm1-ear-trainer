@@ -1,0 +1,12 @@
+{
+  "displayname": "Ear Trainer",
+  "what": "Ear training in levels: the FM-1 plays intervals and chords and you answer on the keys. Eight right in a round of ten opens the next level; progress is saved.",
+  "kinds": [
+    "tool"
+  ],
+  "author": "chughes87",
+  "image": "docs/screen.png",
+  "color": "#78C8FF",
+  "sounds": "none",
+  "play": "https://joakimeriksson.github.io/fm1-emu/?package=https://chughes87.github.io/fm1-ear-trainer/install/ear-trainer.fwsc&name=Ear%20Trainer"
+}

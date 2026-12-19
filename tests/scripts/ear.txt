@@ -1,0 +1,12 @@
+# The ear trainer: with EAR_AUTO=5 (a player right 4 times in 5) a round of intervals passes and opens level 2;
+# then CHORDS (PRESETS) and a wrong chord
+1200 shot
+2400 shot
+3300 shot
+37400 shot
+40200 shot
+40500 enc 6 1
+42000 shot
+43700 shot
+44500 shot
+52000 end
