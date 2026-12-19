@@ -538,10 +538,10 @@ static void app_main(void)
         oct = (int8_t)set.oct;
         base = base_note();
         if ((g.state == S_WAIT || g.state == S_ASK) && g.root >= base && g.root < base + 27u) lit |= 1u << (g.root - base);
-        for (k = 0; k < 27u; k++) {
-            if (held[(base + k) & 127u]) fm1_led_key(KEY_LED(k), 1);
-            else if (lit >> k & 1u) fm1_led_key_glow(KEY_LED(k), 1);
-            else fm1_led_key(KEY_LED(k), 0);
+        for (k = 0; k < 27u; k++) {             /* (the dim layer is its own: set off as well as on, or it stays lit) */
+            uint32_t on = held[(base + k) & 127u];
+            fm1_led_key(KEY_LED(k), (int)on);
+            fm1_led_key_glow(KEY_LED(k), !on && (lit >> k & 1u));
         }
         fm1_led_key(BTN_OCT_DOWN, oct < 0);
         fm1_led_key(BTN_OCT_UP, oct > 0);
