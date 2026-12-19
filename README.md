@@ -5,7 +5,7 @@ answers in a round of ten open the next level. Your levels and best streaks are 
 
 <p align="center"><img src="docs/screen.png" width="240" alt="Ear Trainer's screen after a round: 8 OUT OF 10, LEVEL UP!"></p>
 
-> **Status: 0.1.1, a first playable build.** Tested in the host build (`tests/run_host.sh`), not yet on a real FM-1.
+> **Status: 0.1.2, a first playable build.** Tested in the host build (`tests/run_host.sh`), not yet on a real FM-1.
 > Installing firmware is at your own risk; hold **OCT-** while switching on for the USB rescue. Package identity
 > `FM-1_946650`.
 
@@ -61,7 +61,7 @@ to syncopation and two sounds.
 | **SEL** | hear the question again |
 | **PLAY** | show me: plays the answer (counts as a miss) |
 | **HOME** | a new round on this level |
-| **OCT- OCT+** | the octave of the keys (a new question in reach of them) |
+| **OCT- OCT+** | the octave of the keys. The question moves with it and plays again, so you can train in any octave on purpose; every question stays on the keys of the octave you chose |
 | **MASTER** | volume |
 
 MIDI in over USB and the TRS jack: notes answer like the keys, so a bigger keyboard works too.

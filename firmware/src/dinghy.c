@@ -13,7 +13,8 @@
  *   SEL        hear the question again
  *   PLAY       give up on this one: it plays the answer (counts as a miss)
  *   HOME       a new round on this level
- *   OCT- OCT+  the octave of the keys (a new question, in reach of them)
+ *   OCT- OCT+  the octave of the keys: the question moves with it and plays again; every question stays on the
+ *              keys of the octave chosen
  *   MASTER     the volume (platform.c); MIDI CC 7 too
  *   MIDI in    notes from USB or the TRS jack answer like the keys
  *
@@ -102,6 +103,10 @@ static struct {
     uint16_t marks;                             /* the round's answers: bit q set = right */
     uint32_t up;                                /* S_ROUND: 1 the round opened a new level */
 } g;
+#ifdef DINGHY_HOST
+#include <stdio.h>
+#include <stdlib.h>
+#endif
 static uint32_t base_note(void) { return (uint32_t)(53 + 12 * (int8_t)set.oct); }   /* key 0 = F3 at OCT 0 */
 
 /* the player: notes at given times, from the main loop (a question, or its answer after a miss) */
@@ -144,6 +149,9 @@ static void queue_question(void)                /* the question's notes into the
 {
     uint32_t i;
     pq_stop();
+#ifdef DINGHY_HOST
+    printf("%6u ms  asks: root %u target %u\n", fm1_ms, g.root, g.target);
+#endif
     if (set.mode == M_CHORDS) {
         pq_add(0, g.root, 450);                 /* the root alone, then the chord */
         for (i = 0; i < g.n; i++) pq_add(650, g.notes[i], 1500);
@@ -167,10 +175,6 @@ static void queue_answer(void)                  /* after a miss: what it was */
     pq_start();
 }
 
-#ifdef DINGHY_HOST
-#include <stdio.h>
-#include <stdlib.h>
-#endif
 static void new_question(void)
 {
     uint32_t lv = set.level[set.mode], base = base_note(), pick, i;
@@ -487,7 +491,15 @@ static void app_main(void)
         }
         if (b & (1u << BTN_PLAY)) answer(0);    /* show me (a miss) */
         if (restart == 1u) { all_off(); new_round(); mode_drawn = ~0u; }
-        else if (restart == 2u && (g.state == S_ASK || g.state == S_WAIT)) { all_off(); new_question(); }
+        else if (restart == 2u && (g.state == S_ASK || g.state == S_WAIT)) {   /* the same question, in the new octave */
+            uint32_t i, nb = base_note();
+            int32_t d = (int32_t)nb - (int32_t)base;
+            all_off();
+            g.root = (uint32_t)((int32_t)g.root + d); g.target = (uint32_t)((int32_t)g.target + d);
+            for (i = 0; i < g.n; i++) g.notes[i] = (uint32_t)((int32_t)g.notes[i] + d);
+            if (set.mode == M_CHORDS) g.got = 0;
+            queue_question(); g.state = S_ASK; g.t = fm1_ms + pq_end();
+        }
 
         midi_poll(0);
         pq_poll();
