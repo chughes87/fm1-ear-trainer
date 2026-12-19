@@ -12,6 +12,8 @@
  *   KNOB 1     the level, up to the highest one opened (a new round starts)
  *   SEL        hear the question again
  *   PLAY       give up on this one: it plays the answer (counts as a miss)
+ *   EDIT       FREE PLAY: the lesson waits and the keys just play; held notes are named (a note, an interval, a
+ *              chord and its root). EDIT again: back, and the question plays again
  *   HOME       a new round on this level
  *   OCT- OCT+  the octave of the keys: the question moves with it and plays again; every question stays on the
  *              keys of the octave chosen
@@ -102,6 +104,7 @@ static struct {
     uint32_t q, score, streak;                  /* question in the round (0..ROUND-1), right so far, in a row */
     uint16_t marks;                             /* the round's answers: bit q set = right */
     uint32_t up;                                /* S_ROUND: 1 the round opened a new level */
+    uint32_t paused, left;                      /* FREE PLAY (EDIT): the lesson waits; left = ms it had to go */
 } g;
 #ifdef DINGHY_HOST
 #include <stdio.h>
@@ -231,6 +234,7 @@ static void answer(uint32_t right)
 
 static void key_answer(uint32_t note)           /* a key (or a MIDI note) pressed: is it the answer? */
 {
+    if (g.paused) return;
     if (g.state != S_WAIT && g.state != S_ASK) return;
     if (set.mode == M_CHORDS) {
         uint32_t pc = (note + 120u - g.root) % 12u, want = 0, i, cnt = 0;
@@ -247,9 +251,11 @@ static void key_answer(uint32_t note)           /* a key (or a MIDI note) presse
 
 /* ---- notes: the keys and MIDI in sound, and answer */
 static uint8_t held[128];
+static uint32_t free_last = 255;                /* FREE PLAY: the last note pressed */
 static void play(uint32_t note, uint32_t vel)
 {
     if (note > 127u || !vel) return;
+    free_last = note;
     held[note] = 1;
     ep_on(&ep, note, vel);
     key_answer(note);
@@ -359,10 +365,53 @@ static void draw_mode(void)                     /* the mode and the level */
     draw_text_box(0, 80, 240, &FONT_S, s, C_FAINT, 1);
 }
 
+static uint32_t free_sig(void)                  /* what FREE PLAY shows depends on: the held notes and the last one */
+{
+    uint32_t i, h = free_last;
+    for (i = 0; i < 128u; i++) if (held[i]) h = h * 31u + i + 1u;
+    return h;
+}
+static void draw_free(void)                     /* FREE PLAY: name what is played (a note, an interval, a chord) */
+{
+    char s[40], *p;
+    uint32_t i, lo = 255, hi = 0, n = 0, pcs = 0, r, c, k;
+    for (i = 0; i < 128u; i++) if (held[i]) { if (lo == 255u) lo = i; hi = i; n++; }
+    if (n >= 2u) for (i = lo; i <= hi; i++) if (held[i]) pcs |= 1u << ((i - lo) % 12u);
+    s[0] = 0;
+    if (n == 2u && hi - lo <= 12u) {            /* an interval */
+        big_text(110, IV_NAME[hi - lo], C_ACC);
+        p = put_note(s, lo); p = put(p, " TO "); put_note(p, hi);
+    } else if (n >= 3u) {                       /* a chord: try each held pitch class as the root */
+        for (r = 0; r < 12u; r++) {
+            uint32_t rot, want;
+            if (!(pcs >> r & 1u)) continue;
+            rot = ((pcs >> r) | (pcs << (12u - r))) & 0xFFFu;
+            for (c = 0; c < 8u; c++) {
+                for (want = 0, k = 0; k < CHORD[c].n; k++) want |= 1u << CHORD[c].iv[k];
+                if (want == rot) {
+                    big_text(110, CHORD[c].name, C_ACC);
+                    p = put(s, "ROOT "); p = put_note(p, lo + r); p[-1] = 0;   /* (the root's name, no octave) */
+                    if (r) put(p - 1, " INVERTED");
+                    goto shown;
+                }
+            }
+        }
+        big_text(110, "...", C_ACC);
+    } else if (free_last < 128u) {
+        put_note(s, free_last);
+        big_text(110, s, C_ACC);
+        put(s, "HOLD 2 OR MORE TO NAME THEM");
+    } else big_text(110, "FREE PLAY", C_ACC);
+shown:
+    if (!s[0]) put(s, "PLAY ANYTHING");
+    draw_text_box(0, 150, 240, &FONT_S, s, C_FAINT, 1);
+}
+
 static void draw_prompt(void)                   /* the question, or how it went */
 {
     char s[40], *p;
     box(104, 70);
+    if (g.paused) { draw_free(); return; }
     switch (g.state) {
     case S_START:
         big_text(110, "LISTEN...", C_TXT);
@@ -425,7 +474,7 @@ static void draw_status(void)
     p = put(p, "  BEST "); p = put_u(p, set.best[set.mode]);
     p = put(p, "  OCT"); *p++ = oct < 0 ? '-' : '+'; *p++ = (char)('0' + (oct < 0 ? -oct : oct)); *p = 0;
     draw_text_box(0, 204, 240, &FONT_S, s, C_FAINT, 1);
-    draw_text_box(0, 222, 240, &FONT_S, "SEL = AGAIN   PLAY = ANSWER", RGB(64, 70, 96), 1);
+    draw_text_box(0, 222, 240, &FONT_S, g.paused ? "EDIT = BACK TO THE LESSON" : "SEL AGAIN PLAY SHOW EDIT FREE", RGB(64, 70, 96), 1);
 }
 
 /* ---- MIDI in: from the main loop, and from app_idle while the screen draws (idle_ok) */
@@ -484,13 +533,26 @@ static void app_main(void)
             if (c > set.open[set.mode]) c = set.open[set.mode];
             if ((uint32_t)c != set.level[set.mode]) { set.level[set.mode] = (uint8_t)c; dirty = 1; t_change = fm1_ms; restart = 1; }
         }
-        if (b & (1u << BTN_HOME)) restart = 1;
-        if (b & (1u << BTN_SEL) && (g.state == S_WAIT || g.state == S_ASK)) {   /* again */
+        if (b & (1u << BTN_EDIT)) {             /* FREE PLAY: the lesson waits, the keys just play */
+            if (!g.paused) {
+                g.paused = 1; free_last = 255;
+                g.left = (int32_t)(g.t - fm1_ms) > 0 ? g.t - fm1_ms : 0u;
+                pq_stop();
+            } else {
+                g.paused = 0;
+                if (g.state == S_ASK || g.state == S_WAIT) {   /* back: the question again */
+                    if (set.mode == M_CHORDS) g.got = 0;
+                    queue_question(); g.state = S_ASK; g.t = fm1_ms + pq_end();
+                } else g.t = fm1_ms + (g.left > 1500u ? 1500u : g.left);
+            }
+        }
+        if (b & (1u << BTN_HOME)) { restart = 1; g.paused = 0; }
+        if (b & (1u << BTN_SEL) && !g.paused && (g.state == S_WAIT || g.state == S_ASK)) {   /* again */
             queue_question(); g.state = S_ASK; g.t = fm1_ms + pq_end();
             if (set.mode == M_CHORDS) g.got = 0;
         }
-        if (b & (1u << BTN_PLAY)) answer(0);    /* show me (a miss) */
-        if (restart == 1u) { all_off(); new_round(); mode_drawn = ~0u; }
+        if (b & (1u << BTN_PLAY) && !g.paused) answer(0);    /* show me (a miss) */
+        if (restart == 1u) { all_off(); g.paused = 0; new_round(); mode_drawn = ~0u; }
         else if (restart == 2u && (g.state == S_ASK || g.state == S_WAIT)) {   /* the same question, in the new octave */
             uint32_t i, nb = base_note();
             int32_t d = (int32_t)nb - (int32_t)base;
@@ -498,13 +560,13 @@ static void app_main(void)
             g.root = (uint32_t)((int32_t)g.root + d); g.target = (uint32_t)((int32_t)g.target + d);
             for (i = 0; i < g.n; i++) g.notes[i] = (uint32_t)((int32_t)g.notes[i] + d);
             if (set.mode == M_CHORDS) g.got = 0;
-            queue_question(); g.state = S_ASK; g.t = fm1_ms + pq_end();
+            if (!g.paused) { queue_question(); g.state = S_ASK; g.t = fm1_ms + pq_end(); }   /* (paused: it plays on the way back) */
         }
 
         midi_poll(0);
         pq_poll();
 
-        switch (g.state) {                      /* the lesson moves on */
+        if (!g.paused) switch (g.state) {       /* the lesson moves on */
         case S_START:
             if ((int32_t)(fm1_ms - g.t) >= 0) new_question();
             break;
@@ -549,7 +611,7 @@ static void app_main(void)
         /* the lights: the root's key while a question waits; OCT as usual */
         oct = (int8_t)set.oct;
         base = base_note();
-        if ((g.state == S_WAIT || g.state == S_ASK) && g.root >= base && g.root < base + 27u) lit |= 1u << (g.root - base);
+        if (!g.paused && (g.state == S_WAIT || g.state == S_ASK) && g.root >= base && g.root < base + 27u) lit |= 1u << (g.root - base);
         for (k = 0; k < 27u; k++) {             /* (the dim layer is its own: set off as well as on, or it stays lit) */
             uint32_t on = held[(base + k) & 127u];
             fm1_led_key(KEY_LED(k), (int)on);
@@ -557,18 +619,19 @@ static void app_main(void)
         }
         fm1_led_key(BTN_OCT_DOWN, oct < 0);
         fm1_led_key(BTN_OCT_UP, oct > 0);
-        fm1_led_key(BTN_SEL, g.state == S_WAIT);
-        fm1_led_key(BTN_PLAY, g.state == S_WAIT);
+        fm1_led_key(BTN_SEL, g.state == S_WAIT && !g.paused);
+        fm1_led_key(BTN_PLAY, g.state == S_WAIT && !g.paused);
+        fm1_led_key(BTN_EDIT, g.paused);
 #if BOARD_SMK37
         padled_flush();
 #endif
 
         idle_ok = 1;                            /* the drawing below may read MIDI meanwhile (LCD_IDLE) */
         if ((st = set.mode | (uint32_t)set.level[set.mode] << 4) != mode_drawn) { mode_drawn = st; draw_mode(); }
-        if ((st = g.state | g.q << 4 | g.right << 9 | g.score << 10 | g.up << 15 | g.marks << 16) != drawn) {
+        if ((st = (g.state | g.q << 4 | g.right << 9 | g.score << 10 | g.up << 15 | g.marks << 16) ^ (g.paused ? free_sig() * 2654435761u | 1u << 31 : 0u)) != drawn) {
             drawn = st; draw_prompt(); draw_dots();
         }
-        if ((st = g.streak | (uint32_t)set.best[set.mode] << 8 | (uint32_t)(oct + 2) << 16) != status_drawn) { status_drawn = st; draw_status(); }
+        if ((st = g.streak | (uint32_t)set.best[set.mode] << 8 | (uint32_t)(oct + 2) << 16 | g.paused << 20) != status_drawn) { status_drawn = st; draw_status(); }
         idle_ok = 0;
 
         if (dirty && quiet() && fm1_ms - t_change > 2000u) {
